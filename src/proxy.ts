@@ -1,27 +1,82 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { getToken } from "next-auth/jwt";
 
-export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+const AUTH_COOKIE_NAMES = [
+  "__Secure-authjs.session-token",
+  "authjs.session-token",
+  "__Secure-next-auth.session-token",
+  "next-auth.session-token",
+];
 
-  // NextAuth / Auth.js v5 session cookie tokens (HTTP vs HTTPS __Secure-)
-  const sessionToken =
-    request.cookies.get("authjs.session-token")?.value ||
-    request.cookies.get("__Secure-authjs.session-token")?.value ||
-    request.cookies.get("next-auth.session-token")?.value ||
-    request.cookies.get("__Secure-next-auth.session-token")?.value;
-
-  const isAuth = Boolean(sessionToken);
-  const isLoginPage = pathname === "/login";
-
-  // Redirect unauthenticated visitor to /login immediately (no flash of dashboard)
-  if (!isAuth && !isLoginPage) {
-    return NextResponse.redirect(new URL("/login", request.url));
+async function hasValidSessionToken(request: NextRequest): Promise<{
+  isValid: boolean;
+  hasAnyCookie: boolean;
+}> {
+  const hasAnyCookie = AUTH_COOKIE_NAMES.some((name) =>
+    Boolean(request.cookies.get(name)?.value)
+  );
+  if (!hasAnyCookie) {
+    return { isValid: false, hasAnyCookie: false };
   }
 
-  // Redirect authenticated user away from /login to dashboard
-  if (isAuth && isLoginPage) {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) {
+    return { isValid: false, hasAnyCookie };
+  }
+
+  // Try matching the exact cookie salt for HTTPS (__Secure-) and HTTP
+  for (const cookieName of AUTH_COOKIE_NAMES) {
+    if (!request.cookies.get(cookieName)?.value) continue;
+    try {
+      const token = await getToken({
+        req: request,
+        secret,
+        cookieName,
+        salt: cookieName,
+      });
+      if (token && token.userId) {
+        if (typeof token.expiresAt === "number" && Date.now() > token.expiresAt) {
+          return { isValid: false, hasAnyCookie };
+        }
+        return { isValid: true, hasAnyCookie };
+      }
+    } catch {
+      // Invalid / tampered / expired cookie — continue checking or reject
+    }
+  }
+
+  return { isValid: false, hasAnyCookie };
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const isLoginPage = pathname === "/login";
+  const { isValid, hasAnyCookie } = await hasValidSessionToken(request);
+
+  // Redirect unauthenticated (or tampered/expired cookie) visitor to /login immediately
+  if (!isValid && !isLoginPage) {
+    const res = NextResponse.redirect(new URL("/login", request.url));
+    if (hasAnyCookie) {
+      for (const name of AUTH_COOKIE_NAMES) {
+        res.cookies.delete(name);
+      }
+    }
+    return res;
+  }
+
+  // Redirect genuinely authenticated user away from /login to dashboard
+  if (isValid && isLoginPage) {
     return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  // If on /login with stale/invalid cookie, clear it cleanly
+  if (!isValid && isLoginPage && hasAnyCookie) {
+    const res = NextResponse.next();
+    for (const name of AUTH_COOKIE_NAMES) {
+      res.cookies.delete(name);
+    }
+    return res;
   }
 
   return NextResponse.next();

@@ -76,8 +76,6 @@ export function AccountMenu({
     await onLogout();
   };
 
-  const isDesktop = variant !== "mobile";
-
   return (
     <div ref={containerRef} className="relative">
       {/* Trigger Button */}

@@ -1,9 +1,14 @@
 import type { Category, CSVImportResult, Transaction, TransactionType } from "./types";
 
 const CSV_HEADERS = ["ID", "Tanggal", "Tipe", "Kategori", "Nominal", "Catatan"];
+const MAX_CSV_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 function escapeCSVField(field: string | number): string {
-  const str = String(field ?? "");
+  let str = String(field ?? "");
+  // Neutralize CSV / Excel Formula Injection on text values
+  if (typeof field === "string" && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -110,11 +115,28 @@ function normalizeType(raw: string): TransactionType | null {
 
 function isValidISODate(dateStr: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
-  const d = new Date(`${dateStr}T00:00:00`);
-  return !Number.isNaN(d.getTime());
+  const [yStr, mStr, dStr] = dateStr.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (y < 1970 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
 }
 
 export async function importTransactionsFromCSV(file: File): Promise<CSVImportResult> {
+  if (file.size > MAX_CSV_FILE_BYTES) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      createdCategories: [],
+      errors: ["Ukuran file CSV terlalu besar (maksimal 2 MB)."],
+    };
+  }
   const text = await file.text();
   const cleanText = text.replace(/^\uFEFF/, "");
   const lines = cleanText

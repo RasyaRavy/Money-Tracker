@@ -324,9 +324,14 @@ export function MoneyDataProvider({
   );
 
   const resetAllData = useCallback(async () => {
-    const res = await fetch("/api/reset", { method: "POST" });
+    const res = await fetch("/api/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "HAPUS_SEMUA_DATA" }),
+    });
     if (!res.ok) {
-      throw new Error("Gagal mengosongkan data buku kas.");
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || "Gagal mengosongkan data buku kas.");
     }
     await refreshData();
   }, [refreshData]);

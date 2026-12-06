@@ -43,7 +43,7 @@ export async function GET() {
   } catch (err) {
     console.error("GET /api/bootstrap error:", err);
     return NextResponse.json(
-      { error: "Gagal memuat data dari database PostgreSQL." },
+      { error: "Gagal memuat data buku kas. Silakan coba beberapa saat lagi." },
       { status: 500 }
     );
   }

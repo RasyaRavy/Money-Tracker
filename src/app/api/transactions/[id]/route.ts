@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { categories, transactions } from "@/db/schema";
 import { requireAuthUser } from "@/lib/api-auth";
+import { isValidAmount, isValidCalendarDate } from "@/lib/validators";
 
 export async function PUT(
   request: Request,
@@ -13,14 +14,26 @@ export async function PUT(
 
   try {
     const { id } = await context.params;
-    const body = await request.json();
-    const amount = Math.round(Number(body?.amount ?? 0));
-    const type = body?.type === "income" ? "income" : body?.type === "expense" ? "expense" : null;
-    const categoryId = String(body?.categoryId ?? "");
-    const date = String(body?.date ?? "");
-    const note = String(body?.note ?? "").trim().slice(0, 120);
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Permintaan tidak valid." },
+        { status: 400 }
+      );
+    }
 
-    if (!Number.isFinite(amount) || amount <= 0 || !type || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const amount = Math.round(Number(body.amount ?? 0));
+    const type =
+      body.type === "income"
+        ? "income"
+        : body.type === "expense"
+          ? "expense"
+          : null;
+    const categoryId = String(body.categoryId ?? "").trim();
+    const date = String(body.date ?? "").trim();
+    const note = String(body.note ?? "").trim().slice(0, 120);
+
+    if (!isValidAmount(amount) || !type || !isValidCalendarDate(date)) {
       return NextResponse.json(
         { error: "Data transaksi tidak valid." },
         { status: 400 }
@@ -29,7 +42,7 @@ export async function PUT(
 
     const db = getDb();
     const catCheck = await db
-      .select({ id: categories.id })
+      .select({ id: categories.id, type: categories.type })
       .from(categories)
       .where(
         and(
@@ -42,6 +55,13 @@ export async function PUT(
     if (catCheck.length === 0) {
       return NextResponse.json(
         { error: "Kategori tidak ditemukan." },
+        { status: 400 }
+      );
+    }
+
+    if (catCheck[0].type !== type) {
+      return NextResponse.json(
+        { error: "Kategori tidak sesuai dengan jenis transaksi." },
         { status: 400 }
       );
     }

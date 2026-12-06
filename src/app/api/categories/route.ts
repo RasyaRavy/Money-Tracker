@@ -1,19 +1,34 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { categories } from "@/db/schema";
 import { requireAuthUser } from "@/lib/api-auth";
+import { sanitizeCategoryIcon, sanitizeHexColor } from "@/lib/validators";
+
+const MAX_CATEGORIES_PER_USER = 100;
 
 export async function POST(request: Request) {
   const authResult = await requireAuthUser();
   if ("response" in authResult) return authResult.response;
 
   try {
-    const body = await request.json();
-    const name = String(body?.name ?? "").trim().slice(0, 40);
-    const type = body?.type === "income" ? "income" : body?.type === "expense" ? "expense" : null;
-    const icon = String(body?.icon ?? "CircleEllipsis");
-    const color = String(body?.color ?? "#64748b");
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Permintaan tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const name = String(body.name ?? "").trim().slice(0, 40);
+    const type =
+      body.type === "income"
+        ? "income"
+        : body.type === "expense"
+          ? "expense"
+          : null;
+    const icon = sanitizeCategoryIcon(body.icon);
+    const color = sanitizeHexColor(body.color);
 
     if (!name || !type) {
       return NextResponse.json(
@@ -23,18 +38,22 @@ export async function POST(request: Request) {
     }
 
     const db = getDb();
-    const existing = await db
+    const existingAll = await db
       .select()
       .from(categories)
-      .where(
-        and(
-          eq(categories.userId, authResult.userId),
-          eq(categories.type, type)
-        )
-      );
+      .where(eq(categories.userId, authResult.userId));
 
-    const dup = existing.some(
-      (c) => c.name.toLowerCase() === name.toLowerCase()
+    if (existingAll.length >= MAX_CATEGORIES_PER_USER) {
+      return NextResponse.json(
+        {
+          error: `Batas maksimum ${MAX_CATEGORIES_PER_USER} kategori telah tercapai.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const dup = existingAll.some(
+      (c) => c.type === type && c.name.toLowerCase() === name.toLowerCase()
     );
     if (dup) {
       return NextResponse.json(
@@ -44,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     const newCat = {
-      id: `cat_${type}_${crypto.randomUUID().slice(0, 8)}`,
+      id: `cat_${type}_${crypto.randomUUID().slice(0, 12)}`,
       userId: authResult.userId,
       name,
       type,

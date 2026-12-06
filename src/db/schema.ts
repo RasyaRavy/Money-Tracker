@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   bigint,
+  integer,
   boolean,
   index,
   uniqueIndex,
@@ -16,10 +17,36 @@ export const users = pgTable(
     image: text("image"),
     passwordHash: text("password_hash"),
     provider: text("provider").notNull().default("credentials"), // "google" | "credentials"
+    emailVerified: bigint("email_verified", { mode: "number" }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [uniqueIndex("users_email_idx").on(table.email)]
 );
+
+export const emailVerificationTokens = pgTable(
+  "email_verification_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    index("email_verif_user_idx").on(table.userId),
+    index("email_verif_email_idx").on(table.email),
+  ]
+);
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(1),
+  resetAt: bigint("reset_at", { mode: "number" }).notNull(),
+});
 
 export const categories = pgTable(
   "categories",

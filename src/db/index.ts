@@ -23,7 +23,7 @@ function getPool(): Pool {
     globalForPg.pgPool = new Pool({
       connectionString,
       max: 10,
-      ssl: isLocal ? false : { rejectUnauthorized: false },
+      ssl: isLocal ? false : true,
     });
   }
   return globalForPg.pgPool;
@@ -67,7 +67,7 @@ export async function seedDefaultCategoriesForUser(userId: string) {
 
   const baseTime = Date.now();
   const rows = DEFAULT_CATEGORY_TEMPLATES.map((tpl, index) => ({
-    id: `cat_${userId.slice(0, 8)}_${tpl.slug}`,
+    id: `cat_${userId.slice(0, 16)}_${tpl.slug}`,
     userId,
     name: tpl.name,
     type: tpl.type,
@@ -82,9 +82,20 @@ export async function seedDefaultCategoriesForUser(userId: string) {
 
 export async function restoreDefaultCategoriesForUser(userId: string) {
   const db = getDb();
+  const existing = await db
+    .select({ name: schema.categories.name, type: schema.categories.type })
+    .from(schema.categories)
+    .where(eq(schema.categories.userId, userId));
+
+  const existingKeys = new Set(
+    existing.map((c) => `${c.type}:${c.name.toLowerCase()}`)
+  );
+
   const baseTime = Date.now();
-  const rows = DEFAULT_CATEGORY_TEMPLATES.map((tpl, index) => ({
-    id: `cat_${userId.slice(0, 8)}_${tpl.slug}`,
+  const rows = DEFAULT_CATEGORY_TEMPLATES.filter(
+    (tpl) => !existingKeys.has(`${tpl.type}:${tpl.name.toLowerCase()}`)
+  ).map((tpl, index) => ({
+    id: `cat_${userId.slice(0, 16)}_${tpl.slug}`,
     userId,
     name: tpl.name,
     type: tpl.type,
@@ -94,5 +105,7 @@ export async function restoreDefaultCategoriesForUser(userId: string) {
     createdAt: baseTime + index,
   }));
 
-  await db.insert(schema.categories).values(rows).onConflictDoNothing();
+  if (rows.length > 0) {
+    await db.insert(schema.categories).values(rows).onConflictDoNothing();
+  }
 }
